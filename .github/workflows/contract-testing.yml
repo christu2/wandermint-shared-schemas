@@ -8,8 +8,10 @@ on:
       - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/workflows/**'
   push:
     branches: [main, develop]
+  workflow_dispatch:
 
 jobs:
   schema-validation:
@@ -112,12 +114,39 @@ jobs:
       - name: Run full test suite
         run: npm run ci:validate
 
+      - name: Enforce zero High/Critical production CVEs
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Upload test coverage
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v4
         if: always()
+        continue-on-error: true
         with:
           files: ./coverage/lcov.info
           flags: contract-tests
+
+  notify-consumers:
+    name: Dispatch Consumer Contract Tests
+    runs-on: ubuntu-latest
+    needs: [integration]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Trigger consumer contract workflows
+        env:
+          DISPATCH_TOKEN: ${{ secrets.CROSS_REPO_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "ℹ️  CROSS_REPO_DISPATCH_TOKEN secret not configured; skipping cross-repo dispatch."
+            exit 0
+          fi
+          for repo in travel-backend-google travelAdmin WanderMint; do
+            echo "📣 Dispatching schema-updated to christu2/$repo..."
+            curl -sf -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $DISPATCH_TOKEN" \
+              "https://api.github.com/repos/christu2/$repo/dispatches" \
+              -d "{\"event_type\":\"schema-updated\",\"client_payload\":{\"sha\":\"${GITHUB_SHA}\"}}"
+          done
 
   summary:
     name: Test Summary
